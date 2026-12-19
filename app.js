@@ -204,26 +204,42 @@
     }
   }
 
+  function withTimeout(promise, ms = 4500) {
+    return Promise.race([
+      promise,
+      new Promise((_, reject) => setTimeout(() => reject(new Error("Timeout kamery")), ms)),
+    ]);
+  }
+
   async function initCamera() {
     if (state.stream) {
       state.stream.getTracks().forEach((t) => t.stop());
+      state.stream = null;
     }
     els.cameraError.classList.add("hidden");
 
-    const constraints = {
-      audio: false,
-      video: {
-        facingMode: { ideal: state.facingMode },
-        width: { ideal: 3840 },
-        height: { ideal: 2160 },
-      },
-    };
+    const attempts = [
+      { audio: false, video: { facingMode: { ideal: state.facingMode } } },
+      { audio: false, video: true },
+    ];
 
     try {
-      state.stream = await navigator.mediaDevices.getUserMedia(constraints);
+      let stream = null;
+      let lastErr = null;
+      for (const c of attempts) {
+        try {
+          stream = await withTimeout(navigator.mediaDevices.getUserMedia(c), 4500);
+          break;
+        } catch (e) {
+          lastErr = e;
+        }
+      }
+      if (!stream) throw lastErr || new Error("Nie udało się uruchomić kamery");
+      state.stream = stream;
       els.video.srcObject = state.stream;
+      await els.video.play().catch(() => {});
       state.track = state.stream.getVideoTracks()[0] || null;
-      await applyZoom(state.zoom);
+      applyZoom(state.zoom).catch(() => {});
     } catch (err) {
       els.cameraError.classList.remove("hidden");
       if (err.name === "NotAllowedError" || err.name === "PermissionDeniedError") {
@@ -390,7 +406,9 @@
     const base64 = dataUrl.split(",")[1];
     const mimeType = dataUrl.match(/data:(.*?);/)?.[1] || "image/jpeg";
 
-    const endpoint = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent";
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(
+      apiKey
+    )}`;
 
     const body = {
       contents: [
@@ -407,27 +425,11 @@
       ],
     };
 
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 60000);
-    let res;
-    try {
-      res = await fetch(endpoint, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-goog-api-key": apiKey,
-        },
-        body: JSON.stringify(body),
-        signal: controller.signal,
-      });
-    } catch (error) {
-      if (error.name === "AbortError") {
-        throw new Error("Gemini nie odpowiedziało w ciągu 60 sekund. Sprawdź połączenie i spróbuj ponownie.");
-      }
-      throw error;
-    } finally {
-      clearTimeout(timeoutId);
-    }
+    const res = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
 
     if (!res.ok) {
       const errText = await res.text();
@@ -436,7 +438,8 @@
 
     const json = await res.json();
     return (
-      json.candidates?.[0]?.content?.parts?.map((p) => p.text || "").join("\n").trim() ||
+      json.candidates?.[0]?.content?.parts?.map((p) => p.text || "").join("
+").trim() ||
       "Analiza zakończona."
     );
   }
@@ -620,9 +623,9 @@
     }
     els.geminiStatus.textContent = "Testowanie połączenia...";
     try {
-      const res = await fetch("https://generativelanguage.googleapis.com/v1beta/models", {
-        headers: { "x-goog-api-key": key },
-      });
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`
+      );
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       els.geminiStatus.textContent = "Połączenie z Gemini API OK.";
       showToast("Klucz Gemini zweryfikowany");
@@ -687,10 +690,12 @@
 
   els.retryCameraBtn.addEventListener("click", initCamera);
 
-  window.addEventListener("DOMContentLoaded", async () => {
-    if (window.lucide?.createIcons) window.lucide.createIcons();
+  window.addEventListener("DOMContentLoaded", () => {
     loadSettings();
-    await refreshGalleryAndStorage();
-    await initCamera();
+    refreshGalleryAndStorage().catch(() => {});
+    setTimeout(() => { initCamera().catch(() => {}); }, 80);
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("./sw.js").catch(() => {});
+    }
   });
 })();
