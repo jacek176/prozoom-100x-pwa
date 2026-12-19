@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="UTF-8" />
+  <meta
+    name="viewport"
+    content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+  />
+  <title>ProZoom 100X</title>
+
+  <!-- PWA & iOS WebKit Meta -->
+  <link rel="manifest" href="manifest.json" />
+  <link rel="apple-touch-icon" sizes="192x192" href="icon-192.png" />
+  <meta name="theme-color" content="#000000" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="ProZoom 100X" />
+  <meta name="format-detection" content="telephone=no" />
+
+  <!-- Lucide Icons CDN -->
+  <script src="https://unpkg.com/lucide@latest/dist/umd/lucide.min.js" defer></script>
+
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Wizjer kamery -->
+    <main id="viewfinder" class="viewfinder" aria-label="Wizjer aparatu">
+      <div id="zoom-stage" class="zoom-stage">
+        <video id="camera-video" playsinline autoplay muted></video>
+        <canvas id="eis-canvas" class="eis-canvas" aria-hidden="true"></canvas>
+      </div>
+
+      <!-- Celownik EIS dla zoomu > 30x -->
+      <div id="eis-reticle" class="eis-reticle hidden" aria-hidden="true">
+        <div class="reticle-ring"></div>
+        <span class="reticle-label">EIS ACTIVE</span>
+      </div>
+
+      <!-- Błysk migawki -->
+      <div id="shutter-flash" class="shutter-flash" aria-hidden="true"></div>
+
+      <!-- Komunikat błędu kamery / uprawnień -->
+      <div id="camera-error" class="camera-error hidden" role="alert">
+        <i data-lucide="camera-off"></i>
+        <h2>Brak dostępu do kamery</h2>
+        <p id="camera-error-msg">
+          Sprawdź uprawnienia w <strong>Ustawienia &gt; Safari &gt; Kamera</strong> oraz upewnij się, że strona działa przez HTTPS.
+        </p>
+        <button id="retry-camera-btn" class="btn-primary" type="button">Spróbuj ponownie</button>
+      </div>
+    </main>
+
+    <!-- Górny pasek (z uwzględnieniem Dynamic Island) -->
+    <header class="top-bar">
+      <div class="dynamic-island-spacer" aria-hidden="true"></div>
+      <div class="top-controls">
+        <div id="zoom-badge" class="zoom-badge">1.0x</div>
+        <div class="top-actions">
+          <button id="ai-mode-btn" class="icon-btn" type="button" title="Tryb AI" aria-pressed="false">
+            <i data-lucide="sparkles"></i>
+            <span id="ai-mode-label">LOCAL</span>
+          </button>
+          <button id="open-settings-btn" class="icon-btn" type="button" title="Ustawienia" aria-label="Ustawienia">
+            <i data-lucide="settings-2"></i>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Dolny panel sterowania -->
+    <footer class="bottom-controls">
+      <!-- Presety zoomu -->
+      <div class="zoom-presets" role="group" aria-label="Szybki zoom">
+        <button class="preset-btn active" data-zoom="1" type="button">1x</button>
+        <button class="preset-btn" data-zoom="3" type="button">3x</button>
+        <button class="preset-btn" data-zoom="10" type="button">10x</button>
+        <button class="preset-btn" data-zoom="30" type="button">30x</button>
+        <button class="preset-btn" data-zoom="100" type="button">100x</button>
+      </div>
+
+      <!-- Płynny suwak zoomu -->
+      <div class="zoom-slider-wrap">
+        <input
+          id="zoom-slider"
+          type="range"
+          min="1"
+          max="100"
+          step="0.1"
+          value="1"
+          aria-label="Zoom 1x do 100x"
+        />
+      </div>
+
+      <!-- Migawka, miniatura galerii, przełącznik kamery -->
+      <div class="shutter-row">
+        <button id="open-gallery-btn" class="thumb-btn" type="button" aria-label="Otwórz galerię">
+          <img id="last-thumb" alt="Ostatnie zdjęcie" class="hidden" />
+          <i id="thumb-placeholder" data-lucide="images"></i>
+        </button>
+
+        <button id="shutter-btn" class="shutter-btn" type="button" aria-label="Zrób zdjęcie">
+          <span class="shutter-inner"></span>
+        </button>
+
+        <button id="switch-camera-btn" class="icon-btn circle" type="button" aria-label="Przełącz aparat">
+          <i data-lucide="refresh-cw"></i>
+        </button>
+      </div>
+    </footer>
+
+    <!-- Modal porównania Przed/Po po zrobieniu zdjęcia -->
+    <section id="compare-modal" class="modal hidden" aria-modal="true" aria-label="Porównanie Przed i Po">
+      <div class="modal-header">
+        <button id="close-compare-btn" class="icon-btn" type="button">
+          <i data-lucide="x"></i>
+          <span>Zamknij</span>
+        </button>
+        <div id="compare-meta" class="meta-pill">100.0x</div>
+        <button id="enhance-gemini-btn" class="icon-btn accent" type="button">
+          <i data-lucide="wand-2"></i>
+          <span>Gemini AI</span>
+        </button>
+      </div>
+
+      <div class="compare-stage">
+        <div id="compare-container" class="compare-container">
+          <img id="compare-after" alt="Po poprawie" />
+          <div id="compare-before-wrap" class="compare-before-wrap">
+            <img id="compare-before" alt="Surowy kadr" />
+          </div>
+          <div id="compare-divider" class="compare-divider">
+            <div class="compare-handle"><i data-lucide="move-horizontal"></i></div>
+          </div>
+        </div>
+        <div id="processing-overlay" class="processing-overlay hidden">
+          <div class="spinner"></div>
+          <p id="processing-text">Przetwarzanie AI...</p>
+        </div>
+      </div>
+
+      <div id="gemini-notes" class="gemini-notes hidden"></div>
+
+      <div class="modal-footer">
+        <button id="save-compare-btn" class="btn-primary" type="button">Zapisz w galerii</button>
+        <button id="download-compare-btn" class="btn-secondary" type="button">Pobierz plik</button>
+      </div>
+    </section>
+
+    <!-- Modal galerii -->
+    <section id="gallery-modal" class="modal hidden" aria-modal="true" aria-label="Galeria zdjęć">
+      <div class="modal-header">
+        <button id="close-gallery-btn" class="icon-btn" type="button">
+          <i data-lucide="chevron-down"></i>
+          <span>Aparat</span>
+        </button>
+        <h2>Galeria</h2>
+        <span id="gallery-count" class="meta-pill">0</span>
+      </div>
+
+      <div id="gallery-grid" class="gallery-grid"></div>
+
+      <div id="gallery-viewer" class="gallery-viewer hidden">
+        <img id="viewer-img" alt="Podgląd zdjęcia" />
+        <div id="viewer-meta" class="viewer-meta"></div>
+        <div class="viewer-actions">
+          <button id="viewer-compare-btn" class="btn-secondary" type="button">Porównaj Przed/Po</button>
+          <button id="viewer-download-btn" class="btn-primary" type="button">Pobierz</button>
+          <button id="viewer-delete-btn" class="btn-danger" type="button">Usuń</button>
+          <button id="viewer-close-btn" class="btn-secondary" type="button">Wróć</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Bottom Sheet Ustawień -->
+    <div id="settings-backdrop" class="backdrop hidden"></div>
+    <aside id="settings-sheet" class="settings-sheet" aria-label="Ustawienia">
+      <div class="sheet-handle"></div>
+      <div class="sheet-header">
+        <h2>Ustawienia AI i Aparatu</h2>
+        <button id="close-settings-btn" class="icon-btn" type="button" aria-label="Zamknij ustawienia">
+          <i data-lucide="x"></i>
+        </button>
+      </div>
+
+      <div class="sheet-body">
+        <label class="field">
+          <span>Google Gemini API Key (BYOK)</span>
+          <div class="key-row">
+            <input id="gemini-key-input" type="password" placeholder="AIza..." autocomplete="off" />
+            <button id="test-gemini-btn" class="btn-secondary" type="button">Test</button>
+          </div>
+          <small id="gemini-status" class="status-text">Klucz zapisywany lokalnie w LocalStorage.</small>
+        </label>
+
+        <div class="field">
+          <span>Agresywność odszumiania</span>
+          <div class="segmented" id="denoise-group">
+            <button type="button" data-val="low">Niski</button>
+            <button type="button" data-val="medium" class="active">Średni</button>
+            <button type="button" data-val="ultra">Ultra</button>
+          </div>
+        </div>
+
+        <label class="field">
+          <span>Siła wyostrzania detali: <strong id="sharp-val">65%</strong></span>
+          <input id="sharp-slider" type="range" min="0" max="100" value="65" />
+        </label>
+
+        <div class="field">
+          <span>Format zapisu</span>
+          <div class="segmented" id="format-group">
+            <button type="button" data-val="image/jpeg" class="active">JPEG</button>
+            <button type="button" data-val="image/png">PNG</button>
+          </div>
+        </div>
+
+        <div class="storage-box">
+          <div>
+            <strong>Pamięć IndexedDB</strong>
+            <p id="storage-usage">Obliczanie...</p>
+          </div>
+          <button id="clear-cache-btn" class="btn-danger" type="button">Wyczyść pamięć podręczną</button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Toast powiadomień -->
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+  </div>
+
+  <script src="app.js" defer></script>
+  <script>
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", () => {
+        navigator.serviceWorker.register("./sw.js").catch(() => {});
+      });
+    }
+  </script>
+</body>
+</html>
